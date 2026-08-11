@@ -72,10 +72,32 @@ nexus-one/
 ## Recommended next steps (matches Phase 1 of the plan)
 
 1. ~~Run the Alembic migrations~~ ✅ done
-2. ~~JWT login~~ ✅ done — see "Testing auth" below
-3. Wire up real CRUD in `companies.py` / `employees.py` / `suppliers.py` / `assets.py` against the DB
+2. ~~JWT login~~ ✅ done
+3. ~~Real Company CRUD~~ ✅ done — see "Testing Company CRUD" below. Copy this pattern for Employee/Supplier/Asset.
 4. Add audit logging middleware
-5. Add RBAC role checks as a dependency on protected routes (see `require_role()` in `app/core/security.py` — already usable)
+5. Add RBAC role checks on remaining write endpoints (Employee/Supplier/Asset)
+
+## Testing Company CRUD
+
+All endpoints require a valid access token (see "Testing auth" above to get one). In Swagger, click **Authorize** and paste your `access_token` first.
+
+**Create a company** — `POST /api/v1/companies`:
+```json
+{"name": "Acme Refurb Co", "company_type": "external", "contact_email": "ops@acme.com"}
+```
+Returns `201` with the created company, including a generated `id`.
+
+**List companies** — `GET /api/v1/companies`:
+Returns `{"data": [...], "meta": {"total": N, "limit": 20, "offset": 0}}`. Try `?is_active=true` to filter.
+
+**Get one** — `GET /api/v1/companies/{id}`: use the `id` from the create response.
+
+**Update** — `PUT /api/v1/companies/{id}`: send only the fields you want to change, e.g. `{"contact_email": "new@acme.com"}`.
+
+**Delete (soft)** — `DELETE /api/v1/companies/{id}`: requires the `Admin` role (your seeded admin user has this). This sets `is_active=False` — the row is never actually removed, matching the plan's "soft delete" pattern used everywhere in Foundation Core.
+
+**Duplicate name check**: creating a second company with the same name (case-insensitive) while the first is still active returns `409 Conflict`.
+
 
 ## Running the Alembic migrations
 
