@@ -148,6 +148,7 @@ class AuditLog(Base):
     old_value = Column(Text, nullable=True)  # JSON-encoded snapshot before the change
     new_value = Column(Text, nullable=True)  # JSON-encoded snapshot after the change
     ip_address = Column(String(64), nullable=True)
+    trace_id = Column(String(32), nullable=True)  # correlates to the request that caused this
 
 
 class Event(Base):
@@ -172,4 +173,5 @@ class Event(Base):
     status = Column(String(20), nullable=False, default="pending")  # pending | delivered | failed
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     delivered_at = Column(DateTime, nullable=True)
-    delivery_error = Column(Text, nullable=True)  # so old rows can be pruned later
+    delivery_error = Column(Text, nullable=True)
+    trace_id = Column(String(32), nullable=True)  # correlates to the request that caused this  # so old rows can be pruned later

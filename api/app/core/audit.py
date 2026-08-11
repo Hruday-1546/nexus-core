@@ -16,6 +16,7 @@ from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AuditLog
+from app.core.tracing import get_trace_id
 
 # Fields that must never be written into an audit snapshot, regardless of
 # which resource type they belong to.
@@ -69,5 +70,6 @@ async def write_audit_log(
         old_value=_snapshot(old_value),
         new_value=_snapshot(new_value),
         ip_address=ip_address,
+        trace_id=get_trace_id() or None,
     )
     db.add(entry)

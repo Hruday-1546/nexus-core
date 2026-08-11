@@ -21,6 +21,7 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.tracing import get_trace_id
 from app.models import Event
 
 # Same masking discipline as the audit log — event payloads must never
@@ -61,6 +62,7 @@ class EventBus:
         """
         cleaned = _clean_payload(payload or {})
         serialized_payload = json.dumps(cleaned, default=_default_json)
+        current_trace_id = get_trace_id() or None
         event = Event(
             id=uuid.uuid4(),
             event_type=event_type,
@@ -68,6 +70,7 @@ class EventBus:
             resource_id=str(resource_id) if resource_id is not None else None,
             payload=serialized_payload,
             status="pending",
+            trace_id=current_trace_id,
         )
         db.add(event)
         await db.flush()  # so event.id / created_at are populated for the delivery attempt
@@ -82,6 +85,7 @@ class EventBus:
                     "event_type": event_type,
                     "resource_type": resource_type,
                     "resource_id": event.resource_id,
+                    "trace_id": current_trace_id,
                     "payload": cleaned,
                 }, default=_default_json)
 
@@ -89,7 +93,7 @@ class EventBus:
                     resp = await client.post(
                         f"{self.webhook_base_url}/webhook/{event_type}",
                         content=body,
-                        headers={"Content-Type": "application/json"},
+                        headers={"Content-Type": "application/json", "X-Trace-ID": current_trace_id or ""},
                     )
                 if resp.status_code < 300:
                     event.status = "delivered"

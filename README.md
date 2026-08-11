@@ -236,3 +236,33 @@ Then create a Webhook-triggered workflow in n8n's UI at a path matching the even
 - Multi-tenant context propagation in tokens
 - Asset Digital Twin facet architecture
 - Distributed tracing / structured logging
+
+## Phase 2: Structured Logging & Distributed Tracing
+
+**Status: complete.** Per Section 9: "Distributed tracing (correlation IDs)" and "Structured logging (JSON with context)".
+
+### How it works
+
+- **Every request** gets a `trace_id` — either generated fresh, or taken from an incoming `X-Trace-ID` header if the caller already has one (e.g. a future gateway or service-to-service call)
+- The `trace_id` is echoed back in the response as an `X-Trace-ID` header
+- **Every log line** is a single JSON object (`timestamp`, `level`, `logger`, `message`, `trace_id`, `context`) — grep/jq-able, ready to ship to a log aggregator later
+- **Audit rows and event rows both now carry the same `trace_id`** as the request that produced them — so one API call, its audit trail entry, and the event it fired can all be tied together by searching for one ID
+
+### Verifying it
+
+```bash
+curl -i http://localhost:8000/health
+```
+Look for an `x-trace-id` response header. Then check your `docker-compose up` logs — you'll see a JSON line like:
+```json
+{"timestamp": "...", "level": "INFO", "logger": "nexus", "message": "request completed", "trace_id": "...", "context": {"method": "GET", "path": "/health", "status_code": 200, "duration_ms": 0.8}}
+```
+
+Create something (e.g. a Company) with a known trace_id, then check that both `GET /api/v1/audit` and `GET /api/v1/events` show the same `trace_id` on the resulting rows.
+
+### Phase 2 status
+
+All items from Section 9 are now complete except:
+- Multi-tenant context propagation in tokens
+- Asset Digital Twin facet architecture
+- API gateway routing (Nginx) — explicitly a later/Q2+ item per the plan's own roadmap

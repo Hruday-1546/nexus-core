@@ -13,7 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import engine, get_db
 from app.core.config import settings
+from app.core.logging_config import setup_logging
+from app.core.tracing_middleware import TracingMiddleware
 from app.api.v1 import companies, employees, suppliers, assets, auth, theme, audit, events
+
+# Structured JSON logging (Section 9: "Structured logging (JSON with context)").
+# Set up before the app starts handling anything, so every log line from here
+# on — including uvicorn's own — comes out as JSON.
+setup_logging()
 
 app = FastAPI(
     title="Nexus One — Foundation Core API",
@@ -30,6 +37,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Distributed tracing (Section 9: "Distributed tracing (correlation IDs)").
+# Added LAST — Starlette wraps middleware such that the most recently added
+# one becomes the OUTERMOST layer, running first on the way in and last on
+# the way out. That's what we want here: a trace_id must exist before CORS
+# or anything else touches the request, so every log line/audit row/event
+# row produced during it can be tagged with the same ID.
+app.add_middleware(TracingMiddleware)
 
 # --- Foundation Core routers (all versioned under /api/v1) ---
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["auth"])
