@@ -214,6 +214,7 @@ class AuditLogOut(BaseModel):
     old_value: Optional[str]
     new_value: Optional[str]
     ip_address: Optional[str]
+    trace_id: Optional[str]
 
     class Config:
         from_attributes = True
@@ -231,6 +232,7 @@ class EventOut(BaseModel):
     created_at: datetime
     delivered_at: Optional[datetime]
     delivery_error: Optional[str]
+    trace_id: Optional[str]
 
     class Config:
         from_attributes = True
