@@ -19,6 +19,7 @@ from app.core.security import (
     get_current_user,
 )
 from app.core.config import settings
+from app.core.audit import write_audit_log
 from app.models import User, RevokedToken
 
 router = APIRouter()
@@ -56,10 +57,26 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
 
     if user is None or not verify_password(payload.password, user.password_hash):
         # Same error for "no such user" and "wrong password" — don't leak which one.
+        # user_id is None here since we either don't have a matching account,
+        # or (deliberately) don't want to confirm the account's identity in the log
+        # for a failed attempt against it.
+        await write_audit_log(
+            db, user_id=None, resource_type="Auth", action="login_failure",
+            new_value={"attempted_email": payload.email},
+        )
+        await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
 
     if not user.is_active:
+        await write_audit_log(
+            db, user_id=user.id, resource_type="Auth", action="login_failure",
+            new_value={"reason": "account_inactive"},
+        )
+        await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is inactive")
+
+    await write_audit_log(db, user_id=user.id, resource_type="Auth", action="login_success")
+    await db.commit()
 
     return TokenResponse(
         access_token=create_access_token(user),

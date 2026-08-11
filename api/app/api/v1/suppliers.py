@@ -1,12 +1,12 @@
 """
 Supplier Management (Foundation Core, Section 3.5)
 
-Follows the same reference pattern as companies.py / employees.py.
+Follows the same reference pattern as companies.py / employees.py,
+including audit logging on every create/update/delete (Section 3.8).
 
 Note: Supplier has no separate is_active column — status IS the lifecycle
 field (onboarded -> approved -> suspended, Section 3.5). So "soft delete"
-here means transitioning to "suspended" rather than flipping a boolean,
-mirroring how Employee uses "exited".
+here means transitioning to "suspended" rather than flipping a boolean.
 """
 import uuid
 
@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import get_current_user, require_role
+from app.core.audit import write_audit_log, model_to_dict
 from app.models import Supplier, User
 from app.schemas import (
     SupplierCreate, SupplierUpdate, SupplierOut,
@@ -88,6 +89,13 @@ async def create_supplier(
 
     supplier = Supplier(id=uuid.uuid4(), status="onboarded", **payload.model_dump())
     db.add(supplier)
+    await db.flush()
+
+    await write_audit_log(
+        db, user_id=current_user.id, resource_type="Supplier", resource_id=supplier.id,
+        action="create", new_value=model_to_dict(supplier),
+    )
+
     await db.commit()
     await db.refresh(supplier)
 
@@ -116,8 +124,17 @@ async def update_supplier(
                 detail=f"Cannot transition supplier from '{supplier.status}' to '{updates['status']}'",
             )
 
+    old_snapshot = model_to_dict(supplier)
+
     for field, value in updates.items():
         setattr(supplier, field, value)
+
+    await db.flush()
+
+    await write_audit_log(
+        db, user_id=current_user.id, resource_type="Supplier", resource_id=supplier.id,
+        action="update", old_value=old_snapshot, new_value=model_to_dict(supplier),
+    )
 
     await db.commit()
     await db.refresh(supplier)
@@ -129,6 +146,7 @@ async def update_supplier(
 async def delete_supplier(
     supplier_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Soft delete — transitions status to 'suspended'. Admin only. Never hard-deletes."""
     supplier = await db.get(Supplier, supplier_id)
@@ -138,7 +156,15 @@ async def delete_supplier(
     if supplier.status == "suspended":
         raise HTTPException(status_code=400, detail="Supplier is already suspended")
 
+    old_snapshot = model_to_dict(supplier)
     supplier.status = "suspended"
+    await db.flush()
+
+    await write_audit_log(
+        db, user_id=current_user.id, resource_type="Supplier", resource_id=supplier.id,
+        action="delete", old_value=old_snapshot, new_value=model_to_dict(supplier),
+    )
+
     await db.commit()
 
     return {"message": "Supplier suspended", "id": str(supplier_id)}

@@ -1,11 +1,8 @@
 """
 Employee Management (Foundation Core, Section 3.4)
 
-Follows the same reference pattern as companies.py:
-- JWT required on every route
-- Paginated list -> {data, meta}; single resource -> {data}
-- Soft delete only (status -> "exited"), never a real DELETE
-- Status changes are validated against the state machine, not free-form
+Follows the same reference pattern as companies.py, including audit
+logging on every create/update/delete (Section 3.8).
 
 Employee-specific rules from the plan:
 - Email uniqueness is per-company, not global (Section 3.4)
@@ -20,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import get_current_user, require_role
+from app.core.audit import write_audit_log, model_to_dict
 from app.models import Employee, Company, User
 from app.schemas import (
     EmployeeCreate, EmployeeUpdate, EmployeeOut,
@@ -96,6 +94,13 @@ async def create_employee(
 
     employee = Employee(id=uuid.uuid4(), status="onboarded", **payload.model_dump())
     db.add(employee)
+    await db.flush()
+
+    await write_audit_log(
+        db, user_id=current_user.id, resource_type="Employee", resource_id=employee.id,
+        action="create", new_value=model_to_dict(employee),
+    )
+
     await db.commit()
     await db.refresh(employee)
 
@@ -135,8 +140,17 @@ async def update_employee(
         if existing.scalar_one_or_none() is not None:
             raise HTTPException(status_code=409, detail="An employee with this email already exists in this company")
 
+    old_snapshot = model_to_dict(employee)
+
     for field, value in updates.items():
         setattr(employee, field, value)
+
+    await db.flush()
+
+    await write_audit_log(
+        db, user_id=current_user.id, resource_type="Employee", resource_id=employee.id,
+        action="update", old_value=old_snapshot, new_value=model_to_dict(employee),
+    )
 
     await db.commit()
     await db.refresh(employee)
@@ -148,6 +162,7 @@ async def update_employee(
 async def delete_employee(
     employee_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Soft delete — transitions status to 'exited'. Admin only. Never hard-deletes."""
     employee = await db.get(Employee, employee_id)
@@ -157,7 +172,15 @@ async def delete_employee(
     if employee.status == "exited":
         raise HTTPException(status_code=400, detail="Employee is already exited")
 
+    old_snapshot = model_to_dict(employee)
     employee.status = "exited"
+    await db.flush()
+
+    await write_audit_log(
+        db, user_id=current_user.id, resource_type="Employee", resource_id=employee.id,
+        action="delete", old_value=old_snapshot, new_value=model_to_dict(employee),
+    )
+
     await db.commit()
 
     return {"message": "Employee marked as exited", "id": str(employee_id)}

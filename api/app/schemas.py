@@ -200,3 +200,20 @@ class AssetOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# --- Audit Log ---
+
+class AuditLogOut(BaseModel):
+    id: uuid.UUID
+    user_id: Optional[uuid.UUID]
+    timestamp: datetime
+    resource_type: str
+    resource_id: Optional[str]
+    action: str
+    old_value: Optional[str]
+    new_value: Optional[str]
+    ip_address: Optional[str]
+
+    class Config:
+        from_attributes = True

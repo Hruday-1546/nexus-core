@@ -2,12 +2,14 @@
 Company Management (Foundation Core, Section 3.3)
 
 This is the reference implementation other modules' endpoints
-(employees, suppliers, assets) should follow the same pattern as:
+(employees, suppliers, assets) follow the same pattern as:
 - All reads/writes require a valid JWT (get_current_user)
 - Writes that remove data use soft delete (is_active=False), never a real DELETE
 - List endpoints are paginated and return {data, meta}
 - Single-resource endpoints return {data}
 - Destructive/admin-sensitive actions (delete) require the Admin role
+- Every create/update/delete writes an audit row in the same transaction
+  as the change itself (Section 3.8)
 """
 import uuid
 
@@ -17,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import get_current_user, require_role
+from app.core.audit import write_audit_log, model_to_dict
 from app.models import Company, User
 from app.schemas import CompanyCreate, CompanyUpdate, CompanyOut, PaginatedResponse, SingleResponse, Meta
 
@@ -79,6 +82,13 @@ async def create_company(
 
     company = Company(id=uuid.uuid4(), **payload.model_dump())
     db.add(company)
+    await db.flush()  # assigns/confirms DB-side defaults before we snapshot it
+
+    await write_audit_log(
+        db, user_id=current_user.id, resource_type="Company", resource_id=company.id,
+        action="create", new_value=model_to_dict(company),
+    )
+
     await db.commit()
     await db.refresh(company)
 
@@ -110,8 +120,17 @@ async def update_company(
         if existing.scalar_one_or_none() is not None:
             raise HTTPException(status_code=409, detail="An active company with this name already exists")
 
+    old_snapshot = model_to_dict(company)
+
     for field, value in updates.items():
         setattr(company, field, value)
+
+    await db.flush()
+
+    await write_audit_log(
+        db, user_id=current_user.id, resource_type="Company", resource_id=company.id,
+        action="update", old_value=old_snapshot, new_value=model_to_dict(company),
+    )
 
     await db.commit()
     await db.refresh(company)
@@ -123,13 +142,22 @@ async def update_company(
 async def delete_company(
     company_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Soft delete — marks the company inactive. Admin only. Never hard-deletes."""
     company = await db.get(Company, company_id)
     if company is None:
         raise HTTPException(status_code=404, detail="Company not found")
 
+    old_snapshot = model_to_dict(company)
     company.is_active = False
+    await db.flush()
+
+    await write_audit_log(
+        db, user_id=current_user.id, resource_type="Company", resource_id=company.id,
+        action="delete", old_value=old_snapshot, new_value=model_to_dict(company),
+    )
+
     await db.commit()
 
     return {"message": "Company deactivated", "id": str(company_id)}

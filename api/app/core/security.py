@@ -124,8 +124,17 @@ def require_role(*allowed_roles: str):
 
         @router.delete("/companies/{id}", dependencies=[Depends(require_role("Admin"))])
     """
-    async def checker(current_user: User = Depends(get_current_user)) -> User:
+    async def checker(
+        current_user: User = Depends(get_current_user),
+        db: AsyncSession = Depends(get_db),
+    ) -> User:
         if current_user.role not in allowed_roles:
+            from app.core.audit import write_audit_log  # local import avoids a circular import at module load time
+            await write_audit_log(
+                db, user_id=current_user.id, resource_type="Auth", action="access_denied",
+                new_value={"required_roles": list(allowed_roles), "actual_role": current_user.role},
+            )
+            await db.commit()
             raise HTTPException(status_code=403, detail="Insufficient permissions")
         return current_user
     return checker

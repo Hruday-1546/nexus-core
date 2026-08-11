@@ -1,15 +1,15 @@
 """
 Asset Management — Core Fields Only (Foundation Core, Section 3.6)
 
-Follows the same reference pattern as companies.py / employees.py / suppliers.py.
+Follows the same reference pattern as companies.py / employees.py /
+suppliers.py, including audit logging on every create/update/delete
+(Section 3.8).
 
 Asset-specific rules from the plan:
 - asset_tag is immutable once set (Section 3.6) — enforced by simply not
   exposing it in AssetUpdate, not by a runtime check
-- supplier_id, if provided, must reference an existing supplier (Section 3.7:
-  reference integrity — "Supplier reference validation (used by Assets)")
-- Status changes go through a lifecycle state machine, same pattern as
-  Employee/Supplier
+- supplier_id, if provided, must reference an existing supplier (Section 3.7)
+- Status changes go through a lifecycle state machine
 - Soft delete transitions status to "decommissioned" (terminal), Admin only
 """
 import uuid
@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import get_current_user, require_role
+from app.core.audit import write_audit_log, model_to_dict
 from app.models import Asset, Supplier, User
 from app.schemas import (
     AssetCreate, AssetUpdate, AssetOut,
@@ -106,6 +107,13 @@ async def create_asset(
 
     asset = Asset(id=uuid.uuid4(), status="registered", **payload.model_dump())
     db.add(asset)
+    await db.flush()
+
+    await write_audit_log(
+        db, user_id=current_user.id, resource_type="Asset", resource_id=asset.id,
+        action="create", new_value=model_to_dict(asset),
+    )
+
     await db.commit()
     await db.refresh(asset)
 
@@ -142,8 +150,17 @@ async def update_asset(
         if supplier is None:
             raise HTTPException(status_code=404, detail="Referenced supplier not found")
 
+    old_snapshot = model_to_dict(asset)
+
     for field, value in updates.items():
         setattr(asset, field, value)
+
+    await db.flush()
+
+    await write_audit_log(
+        db, user_id=current_user.id, resource_type="Asset", resource_id=asset.id,
+        action="update", old_value=old_snapshot, new_value=model_to_dict(asset),
+    )
 
     await db.commit()
     await db.refresh(asset)
@@ -155,6 +172,7 @@ async def update_asset(
 async def delete_asset(
     asset_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Soft delete — transitions status to 'decommissioned' (terminal). Admin only."""
     asset = await db.get(Asset, asset_id)
@@ -164,7 +182,15 @@ async def delete_asset(
     if asset.status == "decommissioned":
         raise HTTPException(status_code=400, detail="Asset is already decommissioned")
 
+    old_snapshot = model_to_dict(asset)
     asset.status = "decommissioned"
+    await db.flush()
+
+    await write_audit_log(
+        db, user_id=current_user.id, resource_type="Asset", resource_id=asset.id,
+        action="delete", old_value=old_snapshot, new_value=model_to_dict(asset),
+    )
+
     await db.commit()
 
     return {"message": "Asset decommissioned", "id": str(asset_id)}

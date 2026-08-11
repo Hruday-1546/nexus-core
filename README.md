@@ -76,28 +76,34 @@ nexus-one/
 3. ~~Real Company CRUD~~ ✅ done
 4. ~~Real Employee CRUD~~ ✅ done
 5. ~~Real Supplier CRUD~~ ✅ done
-6. ~~Real Asset CRUD~~ ✅ done — see "Testing Asset CRUD" below. **All 4 canonical entities now have real CRUD.**
-7. Add audit logging middleware (the last major Phase 1 deliverable)
+6. ~~Real Asset CRUD~~ ✅ done
+7. ~~Audit logging~~ ✅ done — see "Testing Audit Logging" below
 
-## Testing Asset CRUD
+**All 8 Phase 1 deliverables from Section 9 of the plan are now implemented.** Next milestone: CTO/Architecture team sign-off, then Phase 2 (event emission, n8n integration, multi-tenant context).
 
-**Create** — `POST /api/v1/assets`:
-```json
-{"asset_tag": "AST-0001", "manufacturer": "Dell", "model": "Latitude 5420", "supplier_id": "<optional, real supplier id>"}
+## Testing Audit Logging
+
+Every create/update/delete on Company/Employee/Supplier/Asset — plus login success/failure and RBAC denials — writes a row to `foundation.audit_log` in the same transaction as the change itself.
+
+**View the trail** — `GET /api/v1/audit` (Admin only):
 ```
-Starts at `status: "registered"`. Rejects duplicate `asset_tag` with `409`. If `supplier_id` is given but doesn't exist, returns `404`.
+GET /api/v1/audit?resource_type=Company&action=update
+GET /api/v1/audit?user_id=<a user id>
+GET /api/v1/audit?start_date=2026-08-01T00:00:00
+```
+Returns newest-first, paginated `{data, meta}`, same envelope as everything else.
 
-**asset_tag is immutable**: `PUT /api/v1/assets/{id}` doesn't even accept an `asset_tag` field — it's excluded from the update schema entirely, so there's no way to change it through the API, by design (Section 3.6).
+**What gets logged automatically, no extra code needed per-route:**
+- Every Company/Employee/Supplier/Asset create → `old_value: null`, `new_value: {...}`
+- Every update → both `old_value` and `new_value` snapshots, so you can see exactly what changed
+- Every soft delete → the state right before deactivation/suspension/exit
+- Every login attempt — `login_success` or `login_failure` (failed attempts log the attempted email, not which account, to avoid confirming valid emails to an attacker)
+- Every `403` from an RBAC check (e.g., a non-Admin trying to delete something) → `access_denied`, with which role was required vs. what the user actually had
 
-**Lookup by tag** — `GET /api/v1/assets/tag/{asset_tag}` — separate from the ID lookup, matches the doc's endpoint spec exactly.
+**PII safety**: `password_hash` and similar secret fields are stripped before anything is written to `old_value`/`new_value` — verified directly, not just assumed.
 
-**Status transitions**: `registered → in_repair or decommissioned`, `in_repair → certified or decommissioned`, `certified → in_repair or decommissioned` (a certified unit can go back to repair if it fails a later check), `decommissioned` is terminal.
+**Immutability**: no route in the codebase issues an UPDATE or DELETE against `audit_log` — it's insert-only by construction.
 
-**Delete (soft)** — `DELETE /api/v1/assets/{id}`: requires `Admin`, sets status to `decommissioned`.
-
----
-
-**Phase 1 status: Foundation Core's 4 canonical entities (Company, Employee, Supplier, Asset) all have real, tested CRUD with their specific business rules enforced.** Next up is audit logging — capturing who changed what and when, per Section 3.8 of the plan.
 
 
 

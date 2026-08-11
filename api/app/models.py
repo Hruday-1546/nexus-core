@@ -123,4 +123,28 @@ class RevokedToken(Base):
 
     jti = Column(String(64), primary_key=True)
     revoked_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    expires_at = Column(DateTime, nullable=False)  # so old rows can be pruned later
+    expires_at = Column(DateTime, nullable=False)
+
+
+class AuditLog(Base):
+    """
+    Immutable audit trail (Section 3.8). Rows are only ever inserted,
+    never updated or deleted — "Audit record immutability" is enforced
+    by convention: no route in this codebase issues an UPDATE or DELETE
+    against this table.
+
+    user_id is nullable because failed login attempts and unauthenticated
+    403s happen before we know who (if anyone legitimate) made the request.
+    """
+    __tablename__ = "audit_log"
+    __table_args__ = {"schema": FOUNDATION_SCHEMA}
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), nullable=True)
+    timestamp = Column(DateTime, default=datetime.utcnow, nullable=False)
+    resource_type = Column(String(50), nullable=False)  # "Company", "Employee", "Auth", etc.
+    resource_id = Column(String(64), nullable=True)  # stored as string — not all actions have a resource UUID
+    action = Column(String(50), nullable=False)  # "create", "update", "delete", "login_success", "login_failure", "access_denied"
+    old_value = Column(Text, nullable=True)  # JSON-encoded snapshot before the change
+    new_value = Column(Text, nullable=True)  # JSON-encoded snapshot after the change
+    ip_address = Column(String(64), nullable=True)  # so old rows can be pruned later
