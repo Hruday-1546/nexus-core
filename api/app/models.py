@@ -107,6 +107,13 @@ class User(Base):
     password_hash = Column(String(255), nullable=False)
     role = Column(String(50), nullable=False, default="Operator")  # Admin | Operator | Read-Only
     employee_id = Column(UUID(as_uuid=True), ForeignKey(f"{FOUNDATION_SCHEMA}.employee.id"), nullable=True)
+    company_id = Column(UUID(as_uuid=True), ForeignKey(f"{FOUNDATION_SCHEMA}.company.id"), nullable=True)
+    # ^ Multi-tenant context (Section 9, CSF #6): which tenant this user
+    # belongs to. Nullable and NOT YET ENFORCED anywhere — Casterly is
+    # single-tenant today; this column exists so the JWT can start carrying
+    # the claim ahead of Command Center's multi-tenant rollout (Q4), per the
+    # plan's own instruction to "add company_id scoping now, even if not
+    # enforced."
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

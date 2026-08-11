@@ -56,7 +56,16 @@ def _create_token(data: dict, expires_delta: timedelta) -> str:
 def create_access_token(user: User) -> str:
     """Short-lived token used to authenticate API requests."""
     return _create_token(
-        {"sub": str(user.id), "email": user.email, "role": user.role, "type": "access"},
+        {
+            "sub": str(user.id),
+            "email": user.email,
+            "role": user.role,
+            # Multi-tenant context (Section 9, CSF #6). Present on every token
+            # from now on so tenant-scoped queries have something to read once
+            # enforcement is switched on later — not enforced anywhere yet.
+            "company_id": str(user.company_id) if user.company_id else None,
+            "type": "access",
+        },
         timedelta(minutes=settings.JWT_EXPIRY_MINUTES),
     )
 

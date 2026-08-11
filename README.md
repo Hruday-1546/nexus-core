@@ -266,3 +266,21 @@ All items from Section 9 are now complete except:
 - Multi-tenant context propagation in tokens
 - Asset Digital Twin facet architecture
 - API gateway routing (Nginx) — explicitly a later/Q2+ item per the plan's own roadmap
+
+## Phase 2: Multi-Tenant Context in Tokens
+
+**Status: complete (propagation only — enforcement is deliberately NOT built yet).**
+
+Per Section 9 ("Multi-tenant context propagation in tokens") and Critical Success Factor #6 ("Casterly is single-tenant; Command Center is multi-tenant... Add company_id scoping now, even if not enforced").
+
+### What this is (and isn't)
+
+- `User` now has a `company_id` column — which tenant (Company) the user belongs to
+- Every access token now carries a `company_id` claim, verified directly: a user with no company gets `null`, a user with one gets the real UUID
+- `GET /api/v1/auth/me` exposes it so you can see it on your own token
+
+**This does NOT restrict access yet.** No query anywhere filters by the token's `company_id` — that's intentional. The plan explicitly schedules real tenant isolation for Command Center's Q4 rollout; this is the groundwork so that switch-on later doesn't require re-touching the auth layer.
+
+### Testing it
+
+Your existing seeded admin has no `company_id` (created before this existed), so their token's claim is `null` — check via `GET /api/v1/auth/me`. To see a real value, you'd link a user to a company (no dedicated endpoint yet — same one-off-script pattern as `seed_admin.py`) and confirm their token carries it.

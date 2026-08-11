@@ -126,5 +126,6 @@ async def get_me(current_user: User = Depends(get_current_user)):
         "id": str(current_user.id),
         "email": current_user.email,
         "role": current_user.role,
+        "company_id": str(current_user.company_id) if current_user.company_id else None,
         "is_active": current_user.is_active,
     }
