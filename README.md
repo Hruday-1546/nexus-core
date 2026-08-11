@@ -75,21 +75,30 @@ nexus-one/
 2. ~~JWT login~~ ✅ done
 3. ~~Real Company CRUD~~ ✅ done
 4. ~~Real Employee CRUD~~ ✅ done
-5. ~~Real Supplier CRUD~~ ✅ done — see "Testing Supplier CRUD" below
-6. Build Asset CRUD (depends on Supplier — do this last)
-7. Add audit logging middleware
+5. ~~Real Supplier CRUD~~ ✅ done
+6. ~~Real Asset CRUD~~ ✅ done — see "Testing Asset CRUD" below. **All 4 canonical entities now have real CRUD.**
+7. Add audit logging middleware (the last major Phase 1 deliverable)
 
-## Testing Supplier CRUD
+## Testing Asset CRUD
 
-**Create** — `POST /api/v1/suppliers`:
+**Create** — `POST /api/v1/assets`:
 ```json
-{"name": "GreenTech Parts", "category": "components", "rating": 4.5}
+{"asset_tag": "AST-0001", "manufacturer": "Dell", "model": "Latitude 5420", "supplier_id": "<optional, real supplier id>"}
 ```
-Starts at `status: "onboarded"`. Rejects duplicate names (case-insensitive) among non-suspended suppliers with `409`.
+Starts at `status: "registered"`. Rejects duplicate `asset_tag` with `409`. If `supplier_id` is given but doesn't exist, returns `404`.
 
-**Status transitions** — `PUT /api/v1/suppliers/{id}` with `{"status": "approved"}`. Allowed: `onboarded → approved or suspended`, `approved → suspended`, `suspended → approved` (reinstatement is allowed, unlike Employee's `exited`). Invalid jumps return `400`.
+**asset_tag is immutable**: `PUT /api/v1/assets/{id}` doesn't even accept an `asset_tag` field — it's excluded from the update schema entirely, so there's no way to change it through the API, by design (Section 3.6).
 
-**Delete (soft)** — `DELETE /api/v1/suppliers/{id}`: requires `Admin`, sets status to `suspended`. Note: Supplier has no separate `is_active` flag like Company — `status` itself is the lifecycle field, so "deleted" here means `suspended`.
+**Lookup by tag** — `GET /api/v1/assets/tag/{asset_tag}` — separate from the ID lookup, matches the doc's endpoint spec exactly.
+
+**Status transitions**: `registered → in_repair or decommissioned`, `in_repair → certified or decommissioned`, `certified → in_repair or decommissioned` (a certified unit can go back to repair if it fails a later check), `decommissioned` is terminal.
+
+**Delete (soft)** — `DELETE /api/v1/assets/{id}`: requires `Admin`, sets status to `decommissioned`.
+
+---
+
+**Phase 1 status: Foundation Core's 4 canonical entities (Company, Employee, Supplier, Asset) all have real, tested CRUD with their specific business rules enforced.** Next up is audit logging — capturing who changed what and when, per Section 3.8 of the plan.
+
 
 
 ## Testing Employee CRUD

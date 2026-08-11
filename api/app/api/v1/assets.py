@@ -1,40 +1,170 @@
-"""Asset Management — Core Fields Only (Foundation Core, Section 3.6)"""
-from fastapi import APIRouter
+"""
+Asset Management — Core Fields Only (Foundation Core, Section 3.6)
+
+Follows the same reference pattern as companies.py / employees.py / suppliers.py.
+
+Asset-specific rules from the plan:
+- asset_tag is immutable once set (Section 3.6) — enforced by simply not
+  exposing it in AssetUpdate, not by a runtime check
+- supplier_id, if provided, must reference an existing supplier (Section 3.7:
+  reference integrity — "Supplier reference validation (used by Assets)")
+- Status changes go through a lifecycle state machine, same pattern as
+  Employee/Supplier
+- Soft delete transitions status to "decommissioned" (terminal), Admin only
+"""
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select, func
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.core.security import get_current_user, require_role
+from app.models import Asset, Supplier, User
+from app.schemas import (
+    AssetCreate, AssetUpdate, AssetOut,
+    PaginatedResponse, SingleResponse, Meta,
+    ASSET_STATUS_TRANSITIONS,
+)
 
 router = APIRouter()
 
 
-@router.get("")
-async def list_assets():
-    """TODO: list assets, filterable, paginated, sorted."""
-    return {"data": [], "meta": {"total": 0}}
+@router.get("", response_model=PaginatedResponse[AssetOut])
+async def list_assets(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    status: str | None = Query(default=None),
+    supplier_id: uuid.UUID | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """List assets, paginated, filterable by status and/or supplier_id."""
+    query = select(Asset)
+    count_query = select(func.count()).select_from(Asset)
+
+    if status is not None:
+        query = query.where(Asset.status == status)
+        count_query = count_query.where(Asset.status == status)
+    if supplier_id is not None:
+        query = query.where(Asset.supplier_id == supplier_id)
+        count_query = count_query.where(Asset.supplier_id == supplier_id)
+
+    total = (await db.execute(count_query)).scalar_one()
+
+    query = query.order_by(Asset.created_at.desc()).limit(limit).offset(offset)
+    result = await db.execute(query)
+    assets = result.scalars().all()
+
+    return PaginatedResponse(
+        data=[AssetOut.model_validate(a) for a in assets],
+        meta=Meta(total=total, limit=limit, offset=offset),
+    )
 
 
-@router.get("/{asset_id}")
-async def get_asset(asset_id: str):
-    """TODO: fetch asset by ID."""
-    return {"data": None}
+@router.get("/tag/{asset_tag}", response_model=SingleResponse[AssetOut])
+async def get_asset_by_tag(
+    asset_tag: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Unique lookup by asset_tag (Section 3.6: 'Read Asset by asset_tag')."""
+    result = await db.execute(select(Asset).where(Asset.asset_tag == asset_tag))
+    asset = result.scalar_one_or_none()
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    return SingleResponse(data=AssetOut.model_validate(asset))
 
 
-@router.get("/tag/{asset_tag}")
-async def get_asset_by_tag(asset_tag: str):
-    """TODO: unique lookup by asset_tag."""
-    return {"data": None}
+@router.get("/{asset_id}", response_model=SingleResponse[AssetOut])
+async def get_asset(
+    asset_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    asset = await db.get(Asset, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    return SingleResponse(data=AssetOut.model_validate(asset))
 
 
-@router.post("")
-async def create_asset():
-    """TODO: register new asset (asset_tag, manufacturer, model, serial, supplier_id)."""
-    return {"message": "TODO: implement create_asset"}
+@router.post("", response_model=SingleResponse[AssetOut], status_code=201)
+async def create_asset(
+    payload: AssetCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Register a new asset. Validates asset_tag uniqueness and supplier existence."""
+    existing = await db.execute(select(Asset).where(Asset.asset_tag == payload.asset_tag))
+    if existing.scalar_one_or_none() is not None:
+        raise HTTPException(status_code=409, detail="An asset with this asset_tag already exists")
+
+    if payload.supplier_id is not None:
+        supplier = await db.get(Supplier, payload.supplier_id)
+        if supplier is None:
+            raise HTTPException(status_code=404, detail="Referenced supplier not found")
+
+    asset = Asset(id=uuid.uuid4(), status="registered", **payload.model_dump())
+    db.add(asset)
+    await db.commit()
+    await db.refresh(asset)
+
+    return SingleResponse(data=AssetOut.model_validate(asset))
 
 
-@router.put("/{asset_id}")
-async def update_asset(asset_id: str):
-    """TODO: update core fields only. asset_tag is immutable."""
-    return {"message": "TODO: implement update_asset"}
+@router.put("/{asset_id}", response_model=SingleResponse[AssetOut])
+async def update_asset(
+    asset_id: uuid.UUID,
+    payload: AssetUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Update core fields only. asset_tag cannot be changed — it's not
+    accepted by AssetUpdate at all, so there's nothing to strip here.
+    """
+    asset = await db.get(Asset, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Asset not found")
+
+    updates = payload.model_dump(exclude_unset=True)
+
+    if "status" in updates and updates["status"] != asset.status:
+        allowed_next = ASSET_STATUS_TRANSITIONS.get(asset.status, set())
+        if updates["status"] not in allowed_next:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot transition asset from '{asset.status}' to '{updates['status']}'",
+            )
+
+    if "supplier_id" in updates and updates["supplier_id"] is not None:
+        supplier = await db.get(Supplier, updates["supplier_id"])
+        if supplier is None:
+            raise HTTPException(status_code=404, detail="Referenced supplier not found")
+
+    for field, value in updates.items():
+        setattr(asset, field, value)
+
+    await db.commit()
+    await db.refresh(asset)
+
+    return SingleResponse(data=AssetOut.model_validate(asset))
 
 
-@router.delete("/{asset_id}")
-async def delete_asset(asset_id: str):
-    """TODO: soft delete asset."""
-    return {"message": "TODO: implement soft delete"}
+@router.delete("/{asset_id}", status_code=200, dependencies=[Depends(require_role("Admin"))])
+async def delete_asset(
+    asset_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """Soft delete — transitions status to 'decommissioned' (terminal). Admin only."""
+    asset = await db.get(Asset, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Asset not found")
+
+    if asset.status == "decommissioned":
+        raise HTTPException(status_code=400, detail="Asset is already decommissioned")
+
+    asset.status = "decommissioned"
+    await db.commit()
+
+    return {"message": "Asset decommissioned", "id": str(asset_id)}
