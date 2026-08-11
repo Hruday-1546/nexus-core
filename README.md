@@ -73,9 +73,26 @@ nexus-one/
 
 1. ~~Run the Alembic migrations~~ ✅ done
 2. ~~JWT login~~ ✅ done
-3. ~~Real Company CRUD~~ ✅ done — see "Testing Company CRUD" below. Copy this pattern for Employee/Supplier/Asset.
-4. Add audit logging middleware
-5. Add RBAC role checks on remaining write endpoints (Employee/Supplier/Asset)
+3. ~~Real Company CRUD~~ ✅ done
+4. ~~Real Employee CRUD~~ ✅ done — see "Testing Employee CRUD" below
+5. Build Supplier CRUD, then Asset CRUD (same pattern)
+6. Add audit logging middleware
+
+## Testing Employee CRUD
+
+Requires a valid access token and an existing, active company (create one via Company CRUD first).
+
+**Create** — `POST /api/v1/employees`:
+```json
+{"company_id": "<a real company id>", "name": "Jane Doe", "email": "jane@acme.com", "role": "Operator"}
+```
+New employees always start at `status: "onboarded"`. Returns `409` if that email already exists within that company (email uniqueness is per-company, not global). Returns `404` if the company doesn't exist or is inactive.
+
+**Update status** — `PUT /api/v1/employees/{id}` with `{"status": "active"}`. Only valid transitions are allowed:
+`onboarded → active or exited`, `active → on_leave or exited`, `on_leave → active or exited`, `exited` is terminal (nothing allowed out). An invalid jump (e.g. `onboarded → on_leave` directly) returns `400`.
+
+**Delete (soft)** — `DELETE /api/v1/employees/{id}`: requires `Admin` role, sets `status` to `exited`. Calling it twice returns `400` ("already exited").
+
 
 ## Testing Company CRUD
 

@@ -58,3 +58,48 @@ class CompanyOut(BaseModel):
 
     class Config:
         from_attributes = True  # allows Pydantic to read directly from the SQLAlchemy model
+
+
+# --- Employee ---
+
+EMPLOYEE_STATUSES = ("onboarded", "active", "on_leave", "exited")
+
+# State machine per Section 3.4: onboarded -> active -> on_leave -> exited.
+# on_leave can return to active; exited is terminal.
+EMPLOYEE_STATUS_TRANSITIONS = {
+    "onboarded": {"active", "exited"},
+    "active": {"on_leave", "exited"},
+    "on_leave": {"active", "exited"},
+    "exited": set(),  # terminal — no transitions out
+}
+
+
+class EmployeeCreate(BaseModel):
+    company_id: uuid.UUID
+    name: str = Field(..., min_length=1, max_length=255)
+    email: str = Field(..., min_length=3, max_length=255)
+    role: Optional[str] = Field(default=None, max_length=50)
+    department: Optional[str] = Field(default=None, max_length=100)
+
+
+class EmployeeUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    email: Optional[str] = Field(default=None, min_length=3, max_length=255)
+    role: Optional[str] = Field(default=None, max_length=50)
+    department: Optional[str] = Field(default=None, max_length=100)
+    status: Optional[str] = Field(default=None, pattern="^(onboarded|active|on_leave|exited)$")
+
+
+class EmployeeOut(BaseModel):
+    id: uuid.UUID
+    company_id: uuid.UUID
+    name: str
+    email: str
+    role: Optional[str]
+    department: Optional[str]
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
