@@ -74,9 +74,23 @@ nexus-one/
 1. ~~Run the Alembic migrations~~ ✅ done
 2. ~~JWT login~~ ✅ done
 3. ~~Real Company CRUD~~ ✅ done
-4. ~~Real Employee CRUD~~ ✅ done — see "Testing Employee CRUD" below
-5. Build Supplier CRUD, then Asset CRUD (same pattern)
-6. Add audit logging middleware
+4. ~~Real Employee CRUD~~ ✅ done
+5. ~~Real Supplier CRUD~~ ✅ done — see "Testing Supplier CRUD" below
+6. Build Asset CRUD (depends on Supplier — do this last)
+7. Add audit logging middleware
+
+## Testing Supplier CRUD
+
+**Create** — `POST /api/v1/suppliers`:
+```json
+{"name": "GreenTech Parts", "category": "components", "rating": 4.5}
+```
+Starts at `status: "onboarded"`. Rejects duplicate names (case-insensitive) among non-suspended suppliers with `409`.
+
+**Status transitions** — `PUT /api/v1/suppliers/{id}` with `{"status": "approved"}`. Allowed: `onboarded → approved or suspended`, `approved → suspended`, `suspended → approved` (reinstatement is allowed, unlike Employee's `exited`). Invalid jumps return `400`.
+
+**Delete (soft)** — `DELETE /api/v1/suppliers/{id}`: requires `Admin`, sets status to `suspended`. Note: Supplier has no separate `is_active` flag like Company — `status` itself is the lifecycle field, so "deleted" here means `suspended`.
+
 
 ## Testing Employee CRUD
 
