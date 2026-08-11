@@ -197,3 +197,42 @@ curl -X POST http://localhost:8000/api/v1/auth/login \
 ```
 
 
+## Phase 2: Event Emission Infrastructure
+
+**Status: in progress.** First Phase 2 deliverable per Section 9 ("Event emission infrastructure (Company.created, Asset.created, etc.)") is now implemented.
+
+### How it works
+
+Every Company/Employee/Supplier/Asset create/update/delete now also emits an event via `EventBus` (`api/app/core/events.py`):
+1. The event is **always durably recorded first** to `foundation.event`, in the same transaction as the change itself
+2. Then a **best-effort** delivery attempt is made to n8n via webhook — if n8n has no listener configured, the event just sits as `status: "pending"`; it is never lost, and the original API request is never affected by delivery failure
+
+### Configuring n8n delivery (optional for now)
+
+Add to `.env`:
+```
+N8N_WEBHOOK_BASE_URL=http://n8n:5678
+```
+Then create a Webhook-triggered workflow in n8n's UI at a path matching the event name, e.g. `http://n8n:5678/webhook/Company.created`. Until you do this, events stay `pending` — that's expected, not an error.
+
+### Events currently emitted
+
+| Entity | Events |
+|---|---|
+| Company | `Company.created`, `Company.updated`, `Company.deactivated` |
+| Employee | `Employee.created`, `Employee.updated`, `Employee.status_changed`, `Employee.exited` |
+| Supplier | `Supplier.created`, `Supplier.updated`, `Supplier.status_changed`, `Supplier.suspended` |
+| Asset | `Asset.created`, `Asset.updated`, `Asset.status_changed`, `Asset.certified`, `Asset.decommissioned` |
+
+`Asset.certified` is named to match the domain event referenced in Section 3's Phase 3 example (`AssetQCCompleted` → certification workflow) — this is the hook n8n's future certification workflow will listen on.
+
+### Inspecting the event log
+
+`GET /api/v1/events` (Admin only) — filterable by `event_type`, `resource_id`, `status`. Useful while wiring up n8n workflows: a `pending` or `failed` status tells you exactly where to look.
+
+### Next Phase 2 items (not yet built)
+
+- n8n workflow engine actually consuming these events (currently n8n is running but has no workflows configured)
+- Multi-tenant context propagation in tokens
+- Asset Digital Twin facet architecture
+- Distributed tracing / structured logging

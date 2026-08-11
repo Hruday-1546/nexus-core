@@ -217,3 +217,20 @@ class AuditLogOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# --- Event Log ---
+
+class EventOut(BaseModel):
+    id: uuid.UUID
+    event_type: str
+    resource_type: str
+    resource_id: Optional[str]
+    payload: str
+    status: str
+    created_at: datetime
+    delivered_at: Optional[datetime]
+    delivery_error: Optional[str]
+
+    class Config:
+        from_attributes = True

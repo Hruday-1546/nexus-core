@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import get_current_user, require_role
 from app.core.audit import write_audit_log, model_to_dict
+from app.core.events import event_bus
 from app.models import Supplier, User
 from app.schemas import (
     SupplierCreate, SupplierUpdate, SupplierOut,
@@ -95,6 +96,10 @@ async def create_supplier(
         db, user_id=current_user.id, resource_type="Supplier", resource_id=supplier.id,
         action="create", new_value=model_to_dict(supplier),
     )
+    await event_bus.publish(
+        db, "Supplier.created", resource_type="Supplier", resource_id=supplier.id,
+        payload=model_to_dict(supplier),
+    )
 
     await db.commit()
     await db.refresh(supplier)
@@ -125,6 +130,7 @@ async def update_supplier(
             )
 
     old_snapshot = model_to_dict(supplier)
+    status_changed = "status" in updates and updates["status"] != supplier.status
 
     for field, value in updates.items():
         setattr(supplier, field, value)
@@ -135,6 +141,16 @@ async def update_supplier(
         db, user_id=current_user.id, resource_type="Supplier", resource_id=supplier.id,
         action="update", old_value=old_snapshot, new_value=model_to_dict(supplier),
     )
+    if status_changed:
+        await event_bus.publish(
+            db, "Supplier.status_changed", resource_type="Supplier", resource_id=supplier.id,
+            payload={"old_status": old_snapshot["status"], "new_status": supplier.status},
+        )
+    else:
+        await event_bus.publish(
+            db, "Supplier.updated", resource_type="Supplier", resource_id=supplier.id,
+            payload={"old": old_snapshot, "new": model_to_dict(supplier)},
+        )
 
     await db.commit()
     await db.refresh(supplier)
@@ -163,6 +179,10 @@ async def delete_supplier(
     await write_audit_log(
         db, user_id=current_user.id, resource_type="Supplier", resource_id=supplier.id,
         action="delete", old_value=old_snapshot, new_value=model_to_dict(supplier),
+    )
+    await event_bus.publish(
+        db, "Supplier.suspended", resource_type="Supplier", resource_id=supplier.id,
+        payload=model_to_dict(supplier),
     )
 
     await db.commit()

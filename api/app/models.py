@@ -147,4 +147,29 @@ class AuditLog(Base):
     action = Column(String(50), nullable=False)  # "create", "update", "delete", "login_success", "login_failure", "access_denied"
     old_value = Column(Text, nullable=True)  # JSON-encoded snapshot before the change
     new_value = Column(Text, nullable=True)  # JSON-encoded snapshot after the change
-    ip_address = Column(String(64), nullable=True)  # so old rows can be pruned later
+    ip_address = Column(String(64), nullable=True)
+
+
+class Event(Base):
+    """
+    Event emission log (Phase 2, Section 9: "Event emission infrastructure
+    (Company.created, Asset.created, etc.)"). Distinct from AuditLog:
+    AuditLog is a compliance/who-did-what trail; Event is the orchestration
+    signal n8n (or other future consumers) react to.
+
+    Every event is durably recorded here BEFORE delivery is attempted, so a
+    down or not-yet-configured n8n workflow never causes an event to be lost
+    — it just sits as "pending" until something consumes it.
+    """
+    __tablename__ = "event"
+    __table_args__ = {"schema": FOUNDATION_SCHEMA}
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    event_type = Column(String(100), nullable=False)  # "Company.created", "Asset.status_changed", etc.
+    resource_type = Column(String(50), nullable=False)
+    resource_id = Column(String(64), nullable=True)
+    payload = Column(Text, nullable=False)  # JSON-encoded event data
+    status = Column(String(20), nullable=False, default="pending")  # pending | delivered | failed
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    delivered_at = Column(DateTime, nullable=True)
+    delivery_error = Column(Text, nullable=True)  # so old rows can be pruned later

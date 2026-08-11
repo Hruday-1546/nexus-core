@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import get_current_user, require_role
 from app.core.audit import write_audit_log, model_to_dict
+from app.core.events import event_bus
 from app.models import Asset, Supplier, User
 from app.schemas import (
     AssetCreate, AssetUpdate, AssetOut,
@@ -113,6 +114,10 @@ async def create_asset(
         db, user_id=current_user.id, resource_type="Asset", resource_id=asset.id,
         action="create", new_value=model_to_dict(asset),
     )
+    await event_bus.publish(
+        db, "Asset.created", resource_type="Asset", resource_id=asset.id,
+        payload=model_to_dict(asset),
+    )
 
     await db.commit()
     await db.refresh(asset)
@@ -151,6 +156,8 @@ async def update_asset(
             raise HTTPException(status_code=404, detail="Referenced supplier not found")
 
     old_snapshot = model_to_dict(asset)
+    new_status = updates.get("status")
+    status_changed = new_status is not None and new_status != asset.status
 
     for field, value in updates.items():
         setattr(asset, field, value)
@@ -161,6 +168,23 @@ async def update_asset(
         db, user_id=current_user.id, resource_type="Asset", resource_id=asset.id,
         action="update", old_value=old_snapshot, new_value=model_to_dict(asset),
     )
+    if status_changed and new_status == "certified":
+        # Named to match the domain event referenced in Section 3, Phase 3
+        # ("AssetCertified") — n8n's certification workflow listens for this.
+        await event_bus.publish(
+            db, "Asset.certified", resource_type="Asset", resource_id=asset.id,
+            payload=model_to_dict(asset),
+        )
+    elif status_changed:
+        await event_bus.publish(
+            db, "Asset.status_changed", resource_type="Asset", resource_id=asset.id,
+            payload={"old_status": old_snapshot["status"], "new_status": asset.status},
+        )
+    else:
+        await event_bus.publish(
+            db, "Asset.updated", resource_type="Asset", resource_id=asset.id,
+            payload={"old": old_snapshot, "new": model_to_dict(asset)},
+        )
 
     await db.commit()
     await db.refresh(asset)
@@ -189,6 +213,10 @@ async def delete_asset(
     await write_audit_log(
         db, user_id=current_user.id, resource_type="Asset", resource_id=asset.id,
         action="delete", old_value=old_snapshot, new_value=model_to_dict(asset),
+    )
+    await event_bus.publish(
+        db, "Asset.decommissioned", resource_type="Asset", resource_id=asset.id,
+        payload=model_to_dict(asset),
     )
 
     await db.commit()

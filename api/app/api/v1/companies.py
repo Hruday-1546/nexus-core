@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import get_current_user, require_role
 from app.core.audit import write_audit_log, model_to_dict
+from app.core.events import event_bus
 from app.models import Company, User
 from app.schemas import CompanyCreate, CompanyUpdate, CompanyOut, PaginatedResponse, SingleResponse, Meta
 
@@ -88,6 +89,10 @@ async def create_company(
         db, user_id=current_user.id, resource_type="Company", resource_id=company.id,
         action="create", new_value=model_to_dict(company),
     )
+    await event_bus.publish(
+        db, "Company.created", resource_type="Company", resource_id=company.id,
+        payload=model_to_dict(company),
+    )
 
     await db.commit()
     await db.refresh(company)
@@ -131,6 +136,10 @@ async def update_company(
         db, user_id=current_user.id, resource_type="Company", resource_id=company.id,
         action="update", old_value=old_snapshot, new_value=model_to_dict(company),
     )
+    await event_bus.publish(
+        db, "Company.updated", resource_type="Company", resource_id=company.id,
+        payload={"old": old_snapshot, "new": model_to_dict(company)},
+    )
 
     await db.commit()
     await db.refresh(company)
@@ -156,6 +165,10 @@ async def delete_company(
     await write_audit_log(
         db, user_id=current_user.id, resource_type="Company", resource_id=company.id,
         action="delete", old_value=old_snapshot, new_value=model_to_dict(company),
+    )
+    await event_bus.publish(
+        db, "Company.deactivated", resource_type="Company", resource_id=company.id,
+        payload=model_to_dict(company),
     )
 
     await db.commit()

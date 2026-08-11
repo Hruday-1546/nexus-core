@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import get_current_user, require_role
 from app.core.audit import write_audit_log, model_to_dict
+from app.core.events import event_bus
 from app.models import Employee, Company, User
 from app.schemas import (
     EmployeeCreate, EmployeeUpdate, EmployeeOut,
@@ -100,6 +101,10 @@ async def create_employee(
         db, user_id=current_user.id, resource_type="Employee", resource_id=employee.id,
         action="create", new_value=model_to_dict(employee),
     )
+    await event_bus.publish(
+        db, "Employee.created", resource_type="Employee", resource_id=employee.id,
+        payload=model_to_dict(employee),
+    )
 
     await db.commit()
     await db.refresh(employee)
@@ -141,6 +146,7 @@ async def update_employee(
             raise HTTPException(status_code=409, detail="An employee with this email already exists in this company")
 
     old_snapshot = model_to_dict(employee)
+    status_changed = "status" in updates and updates["status"] != employee.status
 
     for field, value in updates.items():
         setattr(employee, field, value)
@@ -151,6 +157,17 @@ async def update_employee(
         db, user_id=current_user.id, resource_type="Employee", resource_id=employee.id,
         action="update", old_value=old_snapshot, new_value=model_to_dict(employee),
     )
+    if status_changed:
+        # Named event per Section 2 Principle 6's own example ("Employee status changed")
+        await event_bus.publish(
+            db, "Employee.status_changed", resource_type="Employee", resource_id=employee.id,
+            payload={"old_status": old_snapshot["status"], "new_status": employee.status},
+        )
+    else:
+        await event_bus.publish(
+            db, "Employee.updated", resource_type="Employee", resource_id=employee.id,
+            payload={"old": old_snapshot, "new": model_to_dict(employee)},
+        )
 
     await db.commit()
     await db.refresh(employee)
@@ -179,6 +196,10 @@ async def delete_employee(
     await write_audit_log(
         db, user_id=current_user.id, resource_type="Employee", resource_id=employee.id,
         action="delete", old_value=old_snapshot, new_value=model_to_dict(employee),
+    )
+    await event_bus.publish(
+        db, "Employee.exited", resource_type="Employee", resource_id=employee.id,
+        payload=model_to_dict(employee),
     )
 
     await db.commit()

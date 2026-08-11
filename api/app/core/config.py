@@ -14,6 +14,7 @@ class Settings:
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRY_MINUTES: int = 30
     OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
+    N8N_WEBHOOK_BASE_URL: str = os.getenv("N8N_WEBHOOK_BASE_URL", "")  # e.g. http://n8n:5678
 
     def validate(self):
         """Fail fast on startup if required config is missing in non-dev envs."""

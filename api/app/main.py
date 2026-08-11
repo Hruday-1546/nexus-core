@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import engine, get_db
 from app.core.config import settings
-from app.api.v1 import companies, employees, suppliers, assets, auth, theme, audit
+from app.api.v1 import companies, employees, suppliers, assets, auth, theme, audit, events
 
 app = FastAPI(
     title="Nexus One — Foundation Core API",
@@ -39,6 +39,7 @@ app.include_router(suppliers.router, prefix="/api/v1/suppliers", tags=["supplier
 app.include_router(assets.router, prefix="/api/v1/assets", tags=["assets"])
 app.include_router(theme.router, prefix="/api/v1/theme", tags=["theme"])
 app.include_router(audit.router, prefix="/api/v1/audit", tags=["audit"])
+app.include_router(events.router, prefix="/api/v1/events", tags=["events"])
 
 
 @app.get("/health", tags=["system"])
