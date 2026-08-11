@@ -60,12 +60,13 @@ class EventBus:
         to n8n. Returns the Event row either way.
         """
         cleaned = _clean_payload(payload or {})
+        serialized_payload = json.dumps(cleaned, default=_default_json)
         event = Event(
             id=uuid.uuid4(),
             event_type=event_type,
             resource_type=resource_type,
             resource_id=str(resource_id) if resource_id is not None else None,
-            payload=json.dumps(cleaned, default=_default_json),
+            payload=serialized_payload,
             status="pending",
         )
         db.add(event)
@@ -73,11 +74,22 @@ class EventBus:
 
         if self.webhook_base_url:
             try:
+                # Build the full body ourselves and send pre-serialized JSON bytes
+                # via `content=`, not `json=` — httpx's own encoder for `json=`
+                # doesn't know about our _default_json handler and chokes on
+                # UUID/datetime values that are still live Python objects here.
+                body = json.dumps({
+                    "event_type": event_type,
+                    "resource_type": resource_type,
+                    "resource_id": event.resource_id,
+                    "payload": cleaned,
+                }, default=_default_json)
+
                 async with httpx.AsyncClient(timeout=self.timeout) as client:
                     resp = await client.post(
                         f"{self.webhook_base_url}/webhook/{event_type}",
-                        json={"event_type": event_type, "resource_type": resource_type,
-                              "resource_id": event.resource_id, "payload": cleaned},
+                        content=body,
+                        headers={"Content-Type": "application/json"},
                     )
                 if resp.status_code < 300:
                     event.status = "delivered"
